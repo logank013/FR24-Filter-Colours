@@ -136,3 +136,18 @@ document.addEventListener('visibilitychange', onVisible);
 window.addEventListener('focus', () => {
   if (alive()) chrome.runtime.sendMessage({ type: 'becomeDesignated' }).catch(() => {});
 });
+
+const ding = new Audio(chrome.runtime.getURL('ding.mp3'));
+
+window.addEventListener('message', (event) => {
+  if (event.source !== window) return;
+
+  if (event.data?.fr24fc === 'play-ding'){
+    ding.currentTime = 0;
+
+    ding.play().then(() => console.log('ding success'))
+    .catch(err => {
+      console.warn('ding failed:', err);
+    });
+  }
+});
