@@ -480,6 +480,8 @@
   let container    = null;
   let overlayProj  = null;
   const markers = new Map(); // id → div element
+  const seenAircraft = new Set();
+  let initialAircraftLoaded = false;
 
   function initOverlay(map) {
     if (mapObj) return;
@@ -538,6 +540,7 @@
     const bounds = mapObj.getBounds();
     if (!proj || !bounds) return;
 
+    let newAircraftAdded = false;
     const filterColorMap = getFilterColorMap();
     const ne        = proj.fromLatLngToPoint(bounds.getNorthEast());
     const sw        = proj.fromLatLngToPoint(bounds.getSouthWest());
@@ -566,6 +569,12 @@
         el.appendChild(lbl);
         container.appendChild(el);
         markers.set(id, el);
+
+        if(initialAircraftLoaded && !seenAircraft.has(id)){
+          newAircraftAdded = true;
+        }
+
+        seenAircraft.add(id);
       }
       const el    = markers.get(id);
       el.style.borderColor = color;
@@ -598,6 +607,13 @@
 
     for (const [id, el] of markers) {
       if (!seen.has(id)) { el.remove(); markers.delete(id); }
+    }
+
+    if(!initialAircraftLoaded){
+      initialAircraftLoaded = true;
+    }
+    else if (newAircraftAdded){
+      window.postMessage({ fr24fc: 'play-ding' }, '*');
     }
 
     drawAirportDots(proj, ne, sw, scale);
