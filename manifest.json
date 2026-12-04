@@ -27,7 +27,7 @@
     }
   },
   "web_accessible_resources": [{
-    "resources": ["injected.js"],
+    "resources": ["injected.js", "ding.mp3"],
     "matches": ["https://www.flightradar24.com/*"]
   }],
   "browser_specific_settings": {
