@@ -1,3 +1,7 @@
+
+document.documentElement.dataset.fr24skycardsUrl =
+  chrome.runtime.getURL('skycards_user.json');
+
 // Inject into page context so it can access window.google and window.fetch
 const s = document.createElement('script');
 s.src = chrome.runtime.getURL('injected.js');
