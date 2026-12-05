@@ -75,6 +75,68 @@
   let _airlineIcaoById = null;
   let _airlineDbLoading = false;
 
+  let _uniqueRegs = new Set();
+  let _uniqueRegsLoaded = false;
+  let _uniqueRegsLoading = false;
+
+  function normalizeReg(reg) {
+    return typeof reg === 'string'
+      ? reg.trim().toUpperCase()
+      : '';
+  }
+
+  function ensureUniqueRegs() {
+    if (_uniqueRegsLoaded || _uniqueRegsLoading) return;
+
+    _uniqueRegsLoading = true;
+
+    const url = document.documentElement.dataset.fr24skycardsUrl;
+
+    if (!url) {
+      console.warn('[FR24FC] skycards URL is missing');
+      _uniqueRegsLoading = false;
+      return;
+    }
+
+    _nativeFetch(url)
+      .then(response => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        return response.json();
+      })
+      .then(data => {
+        const uniqueRegs = Array.isArray(data?.uniqueRegs)
+          ? data.uniqueRegs
+          : [];
+
+        _uniqueRegs = new Set(
+          uniqueRegs
+            .map(item => normalizeReg(item?.reg))
+            .filter(Boolean)
+        );
+
+        _uniqueRegsLoaded = true;
+
+        console.log(
+          '[FR24FC] Skycards unique registrations loaded:',
+          _uniqueRegs.size
+        );
+
+        scheduleRedraw();
+      })
+      .catch(error => {
+        console.warn(
+          '[FR24FC] failed to load Skycards unique registrations:',
+          error
+        );
+      })
+      .finally(() => {
+        _uniqueRegsLoading = false;
+      });
+  }
+
   function ensureAirlineDb() {
     if (_airlineIcaoById || _airlineDbLoading) return;
     _airlineDbLoading = true;
@@ -96,6 +158,7 @@
   // --- Filter matching ---
 
   function matchesCond(ac, c) {
+    console.log(ac.reg);
     switch (c.type) {
       case 'Registration': return ac.reg  === c.value;
       case 'Aircraft':     return ac.type === c.value;
@@ -171,10 +234,12 @@
         return prio(b) - prio(a);
       });
 
-    if (!_airlineIcaoById && assignedFilters.some(f =>
-      f.conditions.some(c => c.type === 'Airline' && c.operator === 'painted'))) ensureAirlineDb();
+    if (!_airlineIcaoById) {
+      ensureAirlineDb();
+    }
 
     acData.clear();
+
     for (const [id, a] of Object.entries(aircraftMap)) {
       // FR24 only puts a field on the feed record when its own display needs it, so
       // type/registration/from/to arrive only while the user has FR24's aircraft
@@ -470,6 +535,10 @@
     clearInterval(storeTimer);
     aircraftStore = store;
     console.log('[FR24FC] aircraft store found, subscribing');
+
+    ensureAirlineDb();
+    ensureUniqueRegs();
+
     processAircraftMap(store.$state.aircraftMap);
     store.$subscribe((_, state) => scheduleProcess(state.aircraftMap));
   }, 200);
@@ -480,6 +549,7 @@
   let container    = null;
   let overlayProj  = null;
   const markers = new Map(); // id → div element
+  const paintedMarkers = new Map();
   const seenAircraft = new Set();
   let initialAircraftLoaded = false;
 
@@ -552,6 +622,70 @@
     const regMapActive = Object.keys(regMap).length > 0;
 
     const seen = new Set();
+    const paintedSeen = new Set();
+
+    const aircraftMap =
+      aircraftStore?.$state?.aircraftMap ?? {};
+
+    for (const [id, a] of Object.entries(aircraftMap)) {
+      const paintedIcao =
+        a.logoId != null && _airlineIcaoById
+          ? _airlineIcaoById.get(a.logoId)
+          : null;
+
+      if (!paintedIcao) continue;
+
+      const reg = normalizeReg(a.registration);
+
+      // The Skycards list must be loaded before making exclusion decisions.
+      if (!_uniqueRegsLoaded) continue;
+
+      // Already in uniqueRegs, so don't draw a gold ring.
+      if (reg && _uniqueRegs.has(reg)) continue;
+
+      // Only aircraft passing both checks should survive gold-ring cleanup.
+      paintedSeen.add(id);
+
+      if (
+        a.latitude == null ||
+        a.longitude == null
+      ) {
+        continue;
+      }
+
+      const { x, y } = toPixel(
+        proj,
+        sw,
+        ne,
+        scale,
+        a.latitude,
+        a.longitude
+      );
+
+      if (!paintedMarkers.has(id)) {
+        const el = document.createElement('div');
+
+        el.style.cssText =
+          'position:absolute;' +
+          'width:36px;' +
+          'height:36px;' +
+          'border-radius:50%;' +
+          'border:2px solid #ffd700;' +
+          'background:transparent;' +
+          'transform:translate(-50%,-50%);' +
+          'pointer-events:none;' +
+          'z-index:1;';
+
+        container.appendChild(el);
+        paintedMarkers.set(id, el);
+      }
+
+      const el = paintedMarkers.get(id);
+
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+    }
+
     for (const [id, { lat, lng, filterId, alt, reg, dest }] of acData) {
       const meta = filterColorMap[filterId];
       if (!meta) continue; // filter unassigned — skip
@@ -603,6 +737,13 @@
         if (!homeCodes.includes(dest)) labelColor = '#ff4444';
       }
       el.firstChild.style.color = labelColor;
+    }
+
+    for (const [id, el] of paintedMarkers) {
+      if (!paintedSeen.has(id)) {
+          el.remove();
+          paintedMarkers.delete(id);
+      }
     }
 
     for (const [id, el] of markers) {
