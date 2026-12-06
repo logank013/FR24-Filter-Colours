@@ -107,16 +107,41 @@
         return response.json();
       })
       .then(data => {
+        const airlinesObj =
+          data?.airlines && typeof data.airlines === 'object'
+            ? data.airlines
+            : {};
+
+        const airlineAircraftIds = new Set(
+          Object.values(airlinesObj)
+            .flat()
+            .filter(id => id !== null && id !== undefined)
+            .map(id => String(id).trim())
+        );
+
         const uniqueRegs = Array.isArray(data?.uniqueRegs)
           ? data.uniqueRegs
           : [];
 
-        _uniqueRegs = new Set(
-          uniqueRegs
-            .map(item => normalizeReg(item?.reg))
-            .filter(Boolean)
-        );
+        const matchedRegs = new Set();
 
+        for (const entry of uniqueRegs) {
+          if (!entry || entry.aircraftId === null || entry.aircraftId === undefined) {
+            continue;
+          }
+
+          const aircraftId = String(entry.aircraftId).trim();
+          if (!airlineAircraftIds.has(aircraftId)) {
+            continue;
+          }
+
+          const normalizedReg = normalizeReg(entry.reg);
+          if (normalizedReg) {
+            matchedRegs.add(normalizedReg);
+          }
+        }
+
+        _uniqueRegs = matchedRegs;
         _uniqueRegsLoaded = true;
 
         console.log(
@@ -205,6 +230,8 @@
     for (const el of markers.values()) el.remove();
     markers.clear();
     acData.clear();
+    for (const el of paintedMarkers.values()) el.remove();
+    paintedMarkers.clear();
     for (const el of apMarkers.values()) el.remove();
     apMarkers.clear();
     airportDots.clear();
@@ -670,18 +697,54 @@
           'width:36px;' +
           'height:36px;' +
           'border-radius:50%;' +
-          'border:2px solid #ffd700;' +
+          'border:2px solid #000000;' +
           'background:transparent;' +
           'transform:translate(-50%,-50%);' +
           'pointer-events:none;' +
           'z-index:1;';
 
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = '×';
+        btn.title = reg ? `Mark ${reg} as seen` : 'Mark as seen';
+        btn.style.cssText =
+          'position:absolute;' +
+          'top:-6px;' +
+          'right:-6px;' +
+          'width:16px;' +
+          'height:16px;' +
+          'padding:0;' +
+          'border:1px solid rgba(0,0,0,0.6);' +
+          'border-radius:50%;' +
+          'background:#ffd700;' +
+          'color:#111;' +
+          'font:bold 12px/1 sans-serif;' +
+          'cursor:pointer;' +
+          'pointer-events:auto;' +
+          'display:flex;' +
+          'align-items:center;' +
+          'justify-content:center;' +
+          'z-index:3;';
+
+        btn.addEventListener('mousedown', e => e.stopPropagation());
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const currentReg = normalizeReg(el.dataset.reg);
+          if (!currentReg) return;
+
+          _uniqueRegs.add(currentReg);
+          console.log('[FR24FC] added to _uniqueRegs:', currentReg);
+
+          scheduleRedraw();
+        });
+
+        el.appendChild(btn);
         container.appendChild(el);
         paintedMarkers.set(id, el);
       }
 
       const el = paintedMarkers.get(id);
-
+      el.dataset.reg = reg;
       el.style.left = x + 'px';
       el.style.top = y + 'px';
     }
