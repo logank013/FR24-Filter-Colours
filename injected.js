@@ -76,6 +76,8 @@
   let _airlineDbLoading = false;
 
   let _uniqueRegs = new Set();
+  const _matchedUniqueRegs = new Set();
+  const _unmatchedUniqueRegs = new Set();
   let _uniqueRegsLoaded = false;
   let _uniqueRegsLoading = false;
 
@@ -142,6 +144,8 @@
         }
 
         _uniqueRegs = matchedRegs;
+        _matchedUniqueRegs.clear();
+        _unmatchedUniqueRegs.clear();
         _uniqueRegsLoaded = true;
 
         console.log(
@@ -182,8 +186,8 @@
 
   // --- Filter matching ---
 
-  function matchesCond(ac, c) {
-    console.log(ac.reg);
+function matchesCond(ac, c) {
+    //console.log(ac.reg);
     switch (c.type) {
       case 'Registration': return ac.reg  === c.value;
       case 'Aircraft':     return ac.type === c.value;
@@ -295,7 +299,7 @@
 
     console.log(`[FR24FC] ${acData.size}/${Object.keys(aircraftMap).length} matched`);
     scheduleRedraw();
-  }
+  } 
 
   // --- Pinia store watch ---
 
@@ -550,10 +554,30 @@
     };
   }, 200);
 
+  const PROCESS_INTERVAL_MS = 10000;
   let processTimer = null;
-  function scheduleProcess(aircraftMap) {
+  let lastProcessTime = 0;
+
+  function scheduleProcess(aircraftMap, options = {}) {
+    const { immediate = false } = options;
+
+    if (immediate) {
+      clearTimeout(processTimer);
+      processTimer = null;
+      lastProcessTime = performance.now();
+      processAircraftMap(aircraftMap);
+      return;
+    }
+
+    const elapsed = performance.now() - lastProcessTime;
+    const delay = Math.max(300, PROCESS_INTERVAL_MS - elapsed);
+
     clearTimeout(processTimer);
-    processTimer = setTimeout(() => processAircraftMap(aircraftMap), 300);
+    processTimer = setTimeout(() => {
+      processTimer = null;
+      lastProcessTime = performance.now();
+      processAircraftMap(aircraftMap);
+    }, delay);
   }
 
   const storeTimer = setInterval(() => {
@@ -580,6 +604,24 @@
   const seenAircraft = new Set();
   let initialAircraftLoaded = false;
 
+  let isMapMoving = false;
+  let moveEndTimer = null;
+
+  function markMapMoving() {
+    isMapMoving = true;
+    clearTimeout(moveEndTimer);
+    moveEndTimer = setTimeout(() => {
+      isMapMoving = false;
+      scheduleRedraw();
+    }, 250);
+  }
+
+  function finishMapMoving() {
+    clearTimeout(moveEndTimer);
+    isMapMoving = false;
+    scheduleRedraw();
+  }
+
   function initOverlay(map) {
     if (mapObj) return;
     mapObj    = map;
@@ -587,8 +629,15 @@
     // z-index 200 sits under FR24's aircraft canvas; ring shape keeps direction arrow visible through the transparent centre
     container.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:200;';
     map.getDiv().appendChild(container);
-    map.addListener('bounds_changed',     scheduleRedraw);
-    map.addListener('projection_changed', scheduleRedraw);
+    map.addListener('dragstart', () => {
+      isMapMoving = true;
+      clearTimeout(moveEndTimer);
+    });
+    map.addListener('dragend', finishMapMoving);
+    map.addListener('zoom_changed', markMapMoving);
+    map.addListener('idle', finishMapMoving);
+    //map.addListener('bounds_changed',     scheduleRedraw);
+    //map.addListener('projection_changed', scheduleRedraw);
 
     // Use OverlayView to get fromLatLngToContainerPixel — the only API that
     // correctly handles grey bars and extreme zoom-out without manual maths.
@@ -601,9 +650,50 @@
     console.log('[FR24FC] overlay attached to map');
   }
 
+  const REDRAW_INTERVAL_MS = 500;
   let rafId = null;
-  function scheduleRedraw() {
-    if (!rafId) rafId = requestAnimationFrame(() => { rafId = null; redraw(); });
+  let throttleTimer = null;
+  let lastRedrawTime = 0;
+
+  function scheduleRedraw(options = {}) {
+    const { immediate = false } = options;
+
+    if (immediate) {
+      clearTimeout(throttleTimer);
+      throttleTimer = null;
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          lastRedrawTime = performance.now();
+          redraw();
+        });
+      }
+      return;
+    }
+
+    const elapsed = performance.now() - lastRedrawTime;
+    const remaining = REDRAW_INTERVAL_MS - elapsed;
+
+    if (remaining <= 0) {
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          lastRedrawTime = performance.now();
+          redraw();
+        });
+      }
+    } else if (!throttleTimer) {
+      throttleTimer = setTimeout(() => {
+        throttleTimer = null;
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            rafId = null;
+            lastRedrawTime = performance.now();
+            redraw();
+          });
+        }
+      }, remaining);
+    }
   }
 
   // Use OverlayView projection for pixel coords — handles grey bars, zoom limits,
@@ -668,7 +758,17 @@
       if (!_uniqueRegsLoaded) continue;
 
       // Already in uniqueRegs, so don't draw a gold ring.
-      if (reg && _uniqueRegs.has(reg)) continue;
+      if (reg) {
+        if (_matchedUniqueRegs.has(reg)) continue;
+
+        if (!_unmatchedUniqueRegs.has(reg)) {
+          if (_uniqueRegs.has(reg)) {
+            _matchedUniqueRegs.add(reg);
+            continue;
+          }
+          _unmatchedUniqueRegs.add(reg);
+        }
+      }
 
       // Only aircraft passing both checks should survive gold-ring cleanup.
       paintedSeen.add(id);
@@ -732,6 +832,8 @@
           const currentReg = normalizeReg(el.dataset.reg);
           if (!currentReg) return;
 
+          _unmatchedUniqueRegs.delete(currentReg);
+          _matchedUniqueRegs.add(currentReg);
           _uniqueRegs.add(currentReg);
           console.log('[FR24FC] added to _uniqueRegs:', currentReg);
 
